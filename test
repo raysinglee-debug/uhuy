@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Neon Air Draw</title>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <style>
+        body { margin: 0; background: #0a0a0a; color: white; font-family: sans-serif; overflow: hidden; }
+        #container { position: relative; width: 100vw; height: 100vh; display: flex; flex-direction: column; }
+        
+        /* Mirror the video and canvas for natural drawing */
+        canvas, video { position: absolute; top: 0; left: 0; width: 100%; height: 100%; transform: scaleX(-1); }
+        video { opacity: 0.2; object-fit: cover; }
+        
+        #controls {
+            position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%);
+            display: flex; gap: 15px; background: rgba(255, 255, 255, 0.1);
+            padding: 15px; border-radius: 50px; backdrop-filter: blur(10px);
+            z-index: 10; border: 1px solid rgba(255,255,255,0.2);
+            align-items: center; width: 80%; max-width: 400px; justify-content: center;
+        }
+
+        #status {
+            position: absolute; top: 20px; left: 50%; transform: translateX(-50%);
+            background: rgba(0,0,0,0.6); padding: 8px 20px; border-radius: 20px;
+            font-weight: bold; text-transform: uppercase; letter-spacing: 1px; border: 1px solid cyan;
+        }
+
+        input[type="color"] { border: none; width: 35px; height: 35px; cursor: pointer; background: none; }
+        input[type="range"] { cursor: pointer; accent-color: #00f2ff; }
+        label { font-size: 12px; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+    <div id="container">
+        <video id="input_video" playsinline></video>
+        <canvas id="draw_canvas"></canvas>
+        
+        <div id="status">Detecting Hand...</div>
+
+        <div id="controls">
+            <input type="color" id="colorPicker" value="#00f2ff">
+            <div style="display:flex; flex-direction:column; gap:5px;">
+                <label>Thickness</label>
+                <input type="range" id="brushSize" min="2" max="20" value="8">
+            </div>
+            <button onclick="clearCanvas()" style="background:red; color:white; border:none; padding:8px 15px; border-radius:15px; cursor:pointer;">Clear</button>
+        </div>
+    </div>
+
+    <script>
+        const videoElement = document.getElementById('input_video');
+        const canvasElement = document.getElementById('draw_canvas');
+        const canvasCtx = canvasElement.getContext('2d');
+        const statusText = document.getElementById('status');
+        const colorPicker = document.getElementById('colorPicker');
+        const brushSize = document.getElementById('brushSize');
+
+        let lastX = 0, lastY = 0;
+        let isDrawing = false;
+
+        // Resize canvas to fill screen
+        function resize() {
+            canvasElement.width = window.innerWidth;
+            canvasElement.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        function clearCanvas() {
+            canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+        }
+
+        function onResults(results) {
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const hand = results.multiHandLandmarks[0];
+                
+                // Key Points
+                const indexTip = hand[8];
+                const indexMcp = hand[5];
+                const middleTip = hand[12];
+                const ringTip = hand[16];
+                const pinkyTip = hand[20];
+                const thumbTip = hand[4];
+
+                const x = indexTip.x * canvasElement.width;
+                const y = indexTip.y * canvasElement.height;
+
+                // Logic for Gestures
+                // 1. Draw: Index up, others down
+                const isIndexUp = indexTip.y < indexMcp.y;
+                const isOtherFingersDown = (middleTip.y > indexMcp.y && ringTip.y > indexMcp.y);
+                
+                // 2. Erase: Open Palm (All fingers up)
+                const isOpenPalm = (indexTip.y < indexMcp.y && middleTip.y < indexMcp.y && pinkyTip.y < indexMcp.y);
+
+                // 3. Pause: Closed Fist (All tips below MCP)
+                const isFist = (indexTip.y > indexMcp.y && middleTip.y > indexMcp.y && thumbTip.y > indexMcp.y);
+
+                if (isOpenPalm) {
+                    statusText.innerText = "ERASING";
+                    statusText.style.borderColor = "red";
+                    canvasCtx.globalCompositeOperation = 'destination-out';
+                    drawCircle(x, y, 40);
+                    isDrawing = false;
+                } else if (isFist) {
+                    statusText.innerText = "PAUSED";
+                    statusText.style.borderColor = "yellow";
+                    isDrawing = false;
+                } else if (isIndexUp) {
+                    statusText.innerText = "DRAWING";
+                    statusText.style.borderColor = "#00f2ff";
+                    canvasCtx.globalCompositeOperation = 'source-over';
+                    
+                    if (isDrawing) {
+                        drawLine(lastX, lastY, x, y);
+                    }
+                    isDrawing = true;
+                } else {
+                    isDrawing = false;
+                }
+
+                lastX = x;
+                lastY = y;
+            } else {
+                statusText.innerText = "No Hand Detected";
+                isDrawing = false;
+            }
+        }
+
+        function drawLine(x1, y1, x2, y2) {
+            canvasCtx.beginPath();
+            canvasCtx.strokeStyle = colorPicker.value;
+            canvasCtx.lineWidth = brushSize.value;
+            canvasCtx.lineCap = 'round';
+            
+            // Neon Glow Effect
+            canvasCtx.shadowBlur = 15;
+            canvasCtx.shadowColor = colorPicker.value;
+            
+            canvasCtx.moveTo(x1, y1);
+            canvasCtx.lineTo(x2, y2);
+            canvasCtx.stroke();
+            canvasCtx.closePath();
+        }
+
+        function drawCircle(x, y, radius) {
+            canvasCtx.beginPath();
+            canvasCtx.arc(x, y, radius, 0, Math.PI * 2);
+            canvasCtx.fill();
+        }
+
+        const hands = new Hands({
+            locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+        });
+
+        hands.setOptions({
+            maxNumHands: 1,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.7,
+            minTrackingConfidence: 0.7
+        });
+
+        hands.onResults(onResults);
+
+        const camera = new Camera(videoElement, {
+            onFrame: async () => {
+                await hands.send({image: videoElement});
+            },
+            width: 1280,
+            height: 720
+        });
+        camera.start();
+    </script>
+</body>
+</html>
